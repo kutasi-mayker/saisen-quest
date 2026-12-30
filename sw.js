@@ -1,6 +1,6 @@
 /* 更新したら版を上げる。通信できるときは最新、できないときは保存分。同じ場所のファイルだけを扱う */
 const PREFIX = 'saisen-quest-';
-const CACHE = PREFIX + 'v2';
+const CACHE = PREFIX + 'v3';
 const FILES = ['./', './index.html', './style.css', './art.js', './logic.js', './ui.js', './actions.js', './week.js', './zukan.js', './me.js', './main.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });

@@ -55,7 +55,7 @@ function planRow(q, days) {
   var detail = h('div', null, list, more, h('div', { class: 'when' }, place));
   detail.hidden = !q.acceptedAt;
   check.onchange = function () { detail.hidden = !check.checked; };
-  var el = h('li', null, h('label', { class: 'check' }, check, h('span', null, h('b', null, q.name), h('small', null, (q.acceptedAt ? '持ち越し・受注済み / ' : '') + meta(q)))), detail);
+  var el = h('li', null, h('label', { class: 'check' }, check, h('span', null, h('b', null, q.name), h('small', null, (q.acceptedAt ? (L.isCarried(q, days[0], weekOf(0)) ? '持ち越し・受注済み / ' : '受注済み / ') : '') + meta(q)))), detail);
   function diff() {
     var next = {};
     slots.forEach(function (s) { if (s.day.value) next[s.day.value] = s.time.value; });
@@ -86,7 +86,8 @@ function planSheet() {
       if (decided > 3 && picks.some(function (p) { return p.changed.length; })) { err.textContent = '「いつ」を決めるのは3件までにします。ほかは「決めない」にしてください。'; return; }
       rows.forEach(function (r, i) {
         if (!r.check.checked) return;
-        acceptIfNeeded(r.q);
+        /* 先の週の目標として入れた分は、その週を覚えておく(持ち越しの判定に使う) */
+        acceptIfNeeded(r.q, w > weekOf(0) ? w : null);
         /* 「決めない」にした日は予定を外す */
         picks[i].removed.forEach(function (day) { push('plan', { qid: r.q.id, day: null, from: day }); });
         picks[i].changed.forEach(function (p) { push('plan', { qid: r.q.id, day: p.day, time: p.time, place: p.place }); });

@@ -27,7 +27,7 @@ function yetWords(v) {
 }
 
 /* ---------- 操作 ---------- */
-function acceptIfNeeded(q) { if (!S.quests[q.id].acceptedAt) return push('accept', { qid: q.id }); return null; }
+function acceptIfNeeded(q, week) { if (!S.quests[q.id].acceptedAt) return push('accept', week ? { qid: q.id, week: week } : { qid: q.id }); return null; }
 function takeToday(q) {
   var a = acceptIfNeeded(q);
   var p = push('plan', { qid: q.id, day: today() });
@@ -192,12 +192,13 @@ function addSheet() {
   var per = select([[1, '週1回'], [2, '週2回'], [3, '週3回']], 2);
   var when = radios('when', [['today', '今日やる'], ['week', '今週に入れる'], ['later', 'あとで']], 'today', 'いつ');
   var fDue = field('期限（任意）', due), fParent = field('入れる長期（任意）', parent), fSize = field('大きさ', size), fHeavy = field('気の重さ', heavy), fPer = field('回数の目安', per);
-  var hint = h('p', { class: 'note' }, '大きさと重さは名前の言葉から入れた初期値です。今週に入れると固定されます。');
+  var hint = h('p', { class: 'note' });
   function kind() { return picked(kinds, 'kind'); }
   function refresh() {
     var k = kind();
     fDue.hidden = k !== 'task'; fSize.hidden = k !== 'task'; fParent.hidden = k === 'long' || !longs.length;
     fHeavy.hidden = k === 'yet'; fPer.hidden = k !== 'long'; when.hidden = k === 'yet'; hint.hidden = k === 'yet';
+    hint.textContent = k === 'long' ? '気の重さは名前の言葉から入れた初期値です。今週に入れると固定されます。' : '大きさと重さは名前の言葉から入れた初期値です。「始める」か結果の記録までは直せます。';
     if (!touched && k !== 'yet') { var g = L.suggest(name.value, k); if (g.size) size.value = g.size; heavy.value = g.heavy; if (g.perWeek) per.value = g.perWeek; }
   }
   size.onchange = heavy.onchange = per.onchange = function () { touched = true; };
@@ -283,13 +284,19 @@ function recordList(filter, after) {
       can ? btn('取り消す', function () { if (undo(e.id)) after(); }, 'quiet', { 'aria-label': label + 'を取り消す' }) : null);
   })));
 }
+var SIZE_LOCK_WORDS = {
+  accept: '受注した後は、気の重さは固定です。',
+  start: '「始める」を押した後は、大きさと重さは固定です。',
+  result: '結果を記録した後は、大きさと重さは固定です。',
+  letgo: '手放した後は、大きさと重さは固定です。'
+};
 function questSheet(id) {
   var q = S.quests[id]; if (!q) { closeSheet(); return; }
   var body = sheet(q.kind === 'long' ? '長期クエスト' : '単発クエスト');
   var name = input('text', { value: q.name, maxlength: 60 }), due = input('date', { value: q.due || '' });
   var size = select([[1, '小'], [2, '中'], [3, '大']], q.size), heavy = select([[1, '軽い'], [2, '少し重い'], [3, 'かなり重い']], q.heavy);
   var per = select([[1, '週1回'], [2, '週2回'], [3, '週3回']], q.perWeek);
-  var t = today(), acts = [];
+  var t = today(), acts = [], lock = L.sizeLock(q);
   if (!q.acceptedAt) acts.push(btn('今日やる', function () { takeToday(q); closeSheet(); }, 'primary'), btn('今週に入れる', function () { takeWeek(q); closeSheet(); }));
   else if (q.kind === 'long' || L.isActive(q)) {
     acts.push(q.startAt != null ? btn('今日はここまで', function () { pause(q); }, 'primary') : btn('始める', function () { start(q); }, 'primary'));
@@ -306,10 +313,10 @@ function questSheet(id) {
     q.kind === 'long' ? h('ul', { class: 'rows' }, quests().filter(function (c) { return c.parent === q.id; }).map(function (c) { return h('li', null, btn(c.name, function () { questSheet(c.id); }, 'link'), h('span', null, statusText(c))); })) : null,
     h('details', null, h('summary', null, '名前・期限を直す'),
       field('名前', name), q.kind === 'task' ? field('期限', due) : field('回数の目安', per),
-      q.acceptedAt ? h('p', { class: 'note' }, '受注した後は、大きさと重さは固定です。') : [q.kind === 'task' ? field('大きさ', size) : null, field('気の重さ', heavy)],
+      lock ? h('p', { class: 'note' }, SIZE_LOCK_WORDS[lock]) : [q.kind === 'task' ? field('大きさ', size) : null, field('気の重さ', heavy)],
       btn('直した内容を保存', function () {
         var v = name.value.trim(); if (!v) return;
-        push('edit', { qid: q.id, name: v, due: q.kind === 'task' ? due.value || null : undefined, size: +size.value, heavy: +heavy.value, perWeek: q.kind === 'long' ? +per.value : undefined });
+        push('edit', { qid: q.id, name: v, due: q.kind === 'task' ? due.value || null : undefined, size: lock ? undefined : +size.value, heavy: lock ? undefined : +heavy.value, perWeek: q.kind === 'long' ? +per.value : undefined });
         render(); questSheet(q.id);
       }, 'wide')),
     recordList(function (e) { return e.qid === q.id; }, function () { questSheet(q.id); }),

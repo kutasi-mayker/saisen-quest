@@ -100,7 +100,7 @@ function replay(events) {
         if (!e.qid || typeof e.name !== 'string') break;
         q = { id: e.qid, kind: e.kind === 'long' ? 'long' : 'task', name: e.name, size: SIZE_PT[e.size] ? e.size : 2, heavy: WEIGHT[e.heavy] ? e.heavy : 2,
           perWeek: e.perWeek || 2, parent: e.parent || null, due: isDay(e.due) ? e.due : null, createdAt: e.t, acceptedAt: null,
-          plans: [], status: 'open', resultAt: null, doneAt: null, late: false, earned: 0, startAt: null, startGiven: false, startDays: {},
+          plans: [], acceptedWeek: null, startedAt: null, recordedAs: null, status: 'open', resultAt: null, doneAt: null, late: false, earned: 0, startAt: null, startGiven: false, startDays: {},
           sessions: {}, hidden: false, regSec: e.regSec, item: null };
         s.quests[q.id] = q; s.order.push(q.id);
         break;
@@ -109,11 +109,11 @@ function replay(events) {
         if (typeof e.name === 'string' && e.name) q.name = e.name;
         if (e.due !== undefined) q.due = isDay(e.due) ? e.due : null;
         if (e.parent !== undefined && q.kind === 'task') q.parent = e.parent || null;
-        if (!q.acceptedAt) { if (SIZE_PT[e.size]) q.size = e.size; if (WEIGHT[e.heavy]) q.heavy = e.heavy; }
+        if (!sizeLock(q)) { if (SIZE_PT[e.size]) q.size = e.size; if (WEIGHT[e.heavy]) q.heavy = e.heavy; }
         if (e.perWeek) q.perWeek = e.perWeek;
         break;
       case 'accept':
-        q = quest(e.qid); if (q && !q.acceptedAt) q.acceptedAt = e.t;
+        q = quest(e.qid); if (q && !q.acceptedAt) { q.acceptedAt = e.t; q.acceptedWeek = isDay(e.week) ? e.week : null; }
         break;
       case 'plan': /* from があれば、その日の予定を移す */
         q = quest(e.qid); if (!q || !q.acceptedAt) break;
@@ -124,7 +124,7 @@ function replay(events) {
         break;
       case 'start':
         q = quest(e.qid); if (!q || !q.acceptedAt) break;
-        q.startAt = e.t;
+        q.startAt = e.t; q.startedAt = e.t;
         var today = dayOf(e.t);
         q.startPlan = null;
         q.plans.forEach(function (p) { if (p.day === today && p.time) q.startPlan = p; });
@@ -133,6 +133,7 @@ function replay(events) {
       case 'pause': /* 今日はここまで */
         q = quest(e.qid); if (!q || !q.acceptedAt) break;
         q.sessions[dayOf(e.t)] = true;
+        q.recordedAs = q.recordedAs || 'pause';
         s.outcome[e.id] = { start: awardStart(q, e) };
         break;
       case 'result':
@@ -143,7 +144,7 @@ function replay(events) {
         else if (e.result !== 'fail') break;
         /* 一部できた後の「できなかった」は、前の一部できたを消さない */
         q.status = (e.result === 'fail' && q.earned > 0) ? 'partial' : e.result;
-        q.earned += add; q.resultAt = e.t; q.active = false;
+        q.earned += add; q.resultAt = e.t; q.active = false; q.recordedAs = 'result';
         q.late = !!(q.due && dayOf(e.t) > q.due);
         if (e.result === 'done') { q.doneAt = e.t; }
         give('finish', add, e, q.name);
@@ -151,7 +152,7 @@ function replay(events) {
         break;
       case 'letgo':
         q = quest(e.qid); if (!q || q.status === 'done') break;
-        q.status = 'letgo'; q.resultAt = e.t; q.startAt = null; q.active = false; q.plans = q.kind === 'long' ? [] : q.plans;
+        q.status = 'letgo'; q.recordedAs = 'letgo'; q.resultAt = e.t; q.startAt = null; q.active = false; q.plans = q.kind === 'long' ? [] : q.plans;
         break;
       case 'yet':
         if (!e.yid || typeof e.text !== 'string') break;
@@ -302,6 +303,21 @@ function retryDue(y) {
 /* 単発が「これからやる」状態か */
 function isActive(q) { return q.status === 'open' || q.status === 'working' || (q.status !== 'done' && q.active === true); }
 
+/* 大きさと重さを直せない理由。直せるときは null。
+   単発は「始める」か結果の記録(手放しを含む)があるまで直せる。長期は受注で固定。
+   取り消した出来事は replay に入らないので、取り消せばまた直せる */
+function sizeLock(q) {
+  if (q.kind === 'long') return q.acceptedAt ? 'accept' : null;
+  if (q.recordedAs === 'result' || q.recordedAs === 'letgo') return q.recordedAs;
+  return q.startedAt != null || q.recordedAs ? 'start' : null;
+}
+
+/* 週の計画の「持ち越し」: その週(先の週なら今週)より前の週の目標に入れ、まだ終えていないもの */
+function isCarried(q, week, currentWeek) {
+  if (!q.acceptedAt || q.status === 'done' || q.status === 'letgo') return false;
+  return (q.acceptedWeek || dayOf(q.acceptedAt)) < (week < currentWeek ? week : currentWeek);
+}
+
 /* 取り消せる出来事か(受注は5分以内だけ) */
 function canUndo(events, id, now) {
   var e = live(events).filter(function (x) { return x.id === id; })[0];
@@ -372,7 +388,7 @@ function metrics(events, now) {
 
 var Logic = {
   replay: replay, live: live, canUndo: canUndo, metrics: metrics, suggest: suggest, points: points, rank: rank, level: level,
-  learnedCount: learnedCount, items: items, nextMilestone: nextMilestone, trends: trends, retryDue: retryDue, triedOn: triedOn, isActive: isActive,
+  learnedCount: learnedCount, items: items, nextMilestone: nextMilestone, trends: trends, retryDue: retryDue, triedOn: triedOn, isActive: isActive, sizeLock: sizeLock, isCarried: isCarried,
   dayOf: dayOf, addDays: addDays, diffDays: diffDays, weekStart: weekStart, toDate: toDate, atTime: atTime,
   SIZE_NAME: SIZE_NAME, HEAVY_NAME: HEAVY_NAME, ATTR_NAME: ATTR_NAME, STEP: STEP
 };
